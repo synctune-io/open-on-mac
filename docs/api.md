@@ -19,6 +19,9 @@ Failures are `{ "error": { "code", "message" } }`: `identity_not_allowed`, `orig
 
 ## Clients
 
+The name `open-on-mac` in the identity and the header is the project's first one. It stays, because released apps look
+for it.
+
 Check the identity first, with redirects off and a short timeout. No answer, a 502 or another `app` means there is no
 helper: hide the button. After opening, ask for the status until it is `running` or has an `error`, then reconnect to
 the app itself.

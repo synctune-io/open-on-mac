@@ -1,4 +1,4 @@
-# Open on Mac
+# Tailnet Launcher
 
 Opens chosen apps on your Mac from your phone, over your own [Tailscale](https://tailscale.com) network. It also
 works when the app was fully quit, because this small helper is what stays running.
@@ -17,8 +17,8 @@ You need macOS, [Go](https://go.dev/dl/) 1.27 or newer, and Tailscale signed in 
 [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) on.
 
 ```bash
-git clone https://github.com/synctune-io/open-on-mac.git && cd open-on-mac
-go build -o open-on-mac . && ./open-on-mac install
+git clone https://github.com/synctune-io/tailnet-launcher.git && cd tailnet-launcher
+go build -o tailnet-launcher . && ./tailnet-launcher install
 ```
 
 This starts the helper now and at every login, publishes it on port 8445 of your tailnet, and prints its address.
@@ -27,12 +27,12 @@ Open the address on your phone. In Chrome, **Add to Home screen** keeps it as an
 To update, run `git pull` and the second line again. To remove it:
 
 ```bash
-./open-on-mac uninstall
+./tailnet-launcher uninstall
 ```
 
 ## Choose the apps
 
-Edit `~/Library/Application Support/open-on-mac/config.json`, then run `install` again.
+Edit `~/Library/Application Support/tailnet-launcher/config.json`, then run `install` again.
 
 **A Mac app** needs its bundle ID, which `osascript -e 'id of app "Notes"'` prints:
 
@@ -67,7 +67,7 @@ A port saved under `key` in `envFile` wins over the default. `pagePort` is the p
 - **Your Mac does not answer:** it is asleep or shut down, or Tailscale is off. After a restart, sign in on the Mac first.
 - **The app opened but you see nothing:** the Mac is locked, and the app is behind the lock screen.
 - **A stack did not start:** the page shows the last line of its command. Docker must be running if it needs it.
-- The log is `~/Library/Logs/open-on-mac.log`.
+- The log is `~/Library/Logs/tailnet-launcher.log`.
 
 ## More
 
