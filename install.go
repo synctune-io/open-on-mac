@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const label = "dev.mbianchi.open-on-mac"
+const label = "dev.mbianchi.tailnet-launcher"
 
 type paths struct{ home, binary, config, log, plist string }
 
@@ -24,12 +24,12 @@ func userPaths() (paths, error) {
 	if err != nil {
 		return paths{}, err
 	}
-	support := filepath.Join(home, "Library", "Application Support", "open-on-mac")
+	support := filepath.Join(home, "Library", "Application Support", "tailnet-launcher")
 	return paths{
 		home:   home,
-		binary: filepath.Join(support, "open-on-mac"),
+		binary: filepath.Join(support, "tailnet-launcher"),
 		config: filepath.Join(support, "config.json"),
-		log:    filepath.Join(home, "Library", "Logs", "open-on-mac.log"),
+		log:    filepath.Join(home, "Library", "Logs", "tailnet-launcher.log"),
 		plist:  filepath.Join(home, "Library", "LaunchAgents", label+".plist"),
 	}, nil
 }

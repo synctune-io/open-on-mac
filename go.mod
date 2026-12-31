@@ -1,3 +1,3 @@
-module github.com/synctune-io/open-on-mac
+module github.com/synctune-io/tailnet-launcher
 
 go 1.27

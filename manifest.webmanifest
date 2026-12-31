@@ -1,6 +1,6 @@
 {
-  "name": "Open on Mac",
-  "short_name": "Open on Mac",
+  "name": "Tailnet Launcher",
+  "short_name": "Tailnet Launcher",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#1f4d3f",

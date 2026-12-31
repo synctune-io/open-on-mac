@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	// The phone apps look for these two, so they keep the project's first name.
 	appSlug      = "open-on-mac"
 	actionHeader = "X-Open-On-Mac"
 	loginHeader  = "Tailscale-User-Login"

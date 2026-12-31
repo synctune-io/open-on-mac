@@ -1,4 +1,4 @@
-// Command open-on-mac lets your phone open chosen apps on this Mac over Tailscale.
+// Command tailnet-launcher lets your phone open chosen apps on this Mac over Tailscale.
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const usage = `Usage: open-on-mac <command>
+const usage = `Usage: tailnet-launcher <command>
 
 Commands:
   install     start at login and publish the page on your tailnet
