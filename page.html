@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open on Mac</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#1f4d3f">
+<style>
+:root { color-scheme: light dark; --bg: #f4efe4; --ink: #1d2a25; --soft: #56655e; --line: #cfc7b6; --card: #fffdf7; --accent: #1f4d3f; --on: #fff; --bad: #a3261b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14201b; --ink: #f1ece0; --soft: #aebbb3; --line: #34463e; --card: #1c2b25; --accent: #f2b84b; --on: #1d2a25; --bad: #ffa599; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: max(28px, env(safe-area-inset-top)) 18px 32px; background: var(--bg); color: var(--ink); font: 17px/1.4 system-ui, sans-serif; }
+main { max-width: 520px; margin: auto; }
+h1 { margin: 0 0 20px; font-size: 1.7rem; }
+ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+li { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+li + li { border-top: 1px solid var(--line); }
+li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+strong { display: block; }
+small { font-size: .9rem; color: var(--soft); }
+.bad { color: var(--bad); }
+button { min-width: 84px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; }
+button:disabled { opacity: .55; }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+#notice { min-height: 1.5em; margin: 16px 0 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Open on Mac</h1>
+<ul id="apps" aria-label="Apps"></ul>
+<p id="notice" role="status">Asking your Mac…</p>
+</main>
+<script>
+const list = document.getElementById("apps"), notice = document.getElementById("notice");
+const words = { stopped: "Not running", starting: "Starting…", running: "Running" };
+const rows = new Map();
+let timer;
+
+async function ask(path, options) {
+  const response = await fetch(path, { ...options, signal: AbortSignal.timeout(15000) });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.error?.message ?? "The helper on your Mac is not running.");
+  return body;
+}
+
+function row(app) {
+  const item = document.createElement("li"), text = document.createElement("div");
+  const name = document.createElement("strong"), state = document.createElement("small"), button = document.createElement("button");
+  name.textContent = app.name;
+  button.type = "button";
+  button.addEventListener("click", () => open(app));
+  text.append(name, state);
+  item.append(text, button);
+  list.append(item);
+  return { state, button };
+}
+
+function show(app) {
+  if (!rows.has(app.id)) rows.set(app.id, row(app));
+  const { state, button } = rows.get(app.id);
+  state.textContent = app.error || words[app.state];
+  state.className = app.error ? "bad" : "";
+  button.textContent = app.state === "running" ? "Show" : "Open";
+  button.setAttribute("aria-label", `${button.textContent} ${app.name}`);
+  button.disabled = app.state === "starting";
+}
+
+async function open(app) {
+  notice.textContent = "";
+  try {
+    show(await ask(`/api/v1/apps/${app.id}/open`, { method: "POST", headers: { "X-Open-On-Mac": "1" } }));
+    refresh();
+  } catch (error) { notice.textContent = reason(error); }
+}
+
+const reason = (error) => error instanceof TypeError || error.name === "TimeoutError"
+  ? "Your Mac does not answer. It may be asleep, or Tailscale may be off." : error.message;
+
+async function refresh() {
+  clearTimeout(timer);
+  let wait = 10000;
+  try {
+    const { apps } = await ask("/api/v1/apps");
+    apps.forEach(show);
+    notice.textContent = "";
+    if (apps.some((app) => app.state === "starting")) wait = 1500;
+  } catch (error) { notice.textContent = reason(error); }
+  clearTimeout(timer);
+  if (!document.hidden) timer = setTimeout(refresh, wait);
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+refresh();
+</script>
+</body>
+</html>
