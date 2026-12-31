@@ -1,0 +1,33 @@
+# API
+
+The helper listens on `127.0.0.1:21010`. Tailscale Serve publishes it at `https://<mac>.<tailnet>.ts.net:8445`.
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/v1/identity` | `{ "app": "open-on-mac", "apiVersion": 1 }`, without a login |
+| `GET /api/v1/apps` | `{ "apps": [status] }` |
+| `GET /api/v1/apps/{id}` | One status |
+| `POST /api/v1/apps/{id}/open` | `202` and the status. Needs the header `X-Open-On-Mac: 1` |
+
+A status is `{ "id", "name", "state", "error"? }`. `state` is `stopped`, `starting` or `running`; `error` says why the
+last opening failed. Opening an app that is running brings it to the front. Opening one that is starting changes nothing.
+
+IDs are the ones in the settings. The phone apps ask for `moguri`, `denote` and `fire-tools`; leave those as they are.
+
+Failures are `{ "error": { "code", "message" } }`: `identity_not_allowed`, `origin_denied` and `host_denied` (403),
+`unknown_app` (404).
+
+## Clients
+
+Check the identity first, with redirects off and a short timeout. No answer, a 502 or another `app` means there is no
+helper: hide the button. After opening, ask for the status until it is `running` or has an `error`, then reconnect to
+the app itself.
+
+## Security
+
+- A phone can only name an app from the list in the settings. No request carries a command, path or address.
+- Only the Tailscale logins in `allowedLogins` are accepted. Tailscale Serve sets that header and removes copies
+  sent by callers. Programs on the Mac could forge it, but they can open apps anyway.
+- Other websites cannot use it: opening needs a header they may not send, the `Origin` must match, and the host name
+  must be a Tailscale or local one.
+- It is never published with Tailscale Funnel.

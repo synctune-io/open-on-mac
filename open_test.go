@@ -1,0 +1,269 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const login = "ada@example.com"
+
+// fakeMac records what would run, so no test opens an app.
+type fakeMac struct {
+	mu      sync.Mutex
+	calls   []string
+	running map[string]bool
+	script  func() (string, error)
+	openErr error
+}
+
+func (m *fakeMac) run(_ context.Context, dir, name string, args ...string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := args[max(len(args)-1, 0):]
+	switch name {
+	case "/usr/bin/lsappinfo":
+		if m.running[strings.TrimPrefix(last[0], "bundleid=")] {
+			return "ASN:0x0-0x1:", nil
+		}
+		return "", nil
+	case "/usr/bin/open":
+		m.calls = append(m.calls, "open "+strings.Join(args, " "))
+		if m.openErr != nil {
+			return "LSCopyApplicationURLsForBundleIdentifier() failed", m.openErr
+		}
+		m.running[last[0]] = true
+		return "", nil
+	}
+	m.calls = append(m.calls, filepath.Base(dir)+": "+name)
+	return m.script()
+}
+
+func (m *fakeMac) seen() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string{}, m.calls...)
+}
+
+func setup(t *testing.T, apps ...App) (*fakeMac, *Opener, http.Handler) {
+	t.Helper()
+	mac := &fakeMac{running: map[string]bool{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	opener := newOpener(ctx, apps, mac.run)
+	opener.poll = time.Millisecond
+	t.Cleanup(func() { cancel(); opener.jobs.Wait() })
+	return mac, opener, newHandler(Config{AllowedLogins: []string{login}, Apps: apps}, opener)
+}
+
+var notes = App{ID: "notes", Name: "Notes", BundleID: "com.example.notes"}
+
+func request(method, path string, change func(*http.Request)) *http.Request {
+	r := httptest.NewRequest(method, path, nil)
+	r.Host = "mac.example.ts.net:8445"
+	r.Header.Set(loginHeader, login)
+	r.Header.Set(actionHeader, "1")
+	if change != nil {
+		change(r)
+	}
+	return r
+}
+
+func send(handler http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	return w
+}
+
+func TestOpensAnApp(t *testing.T) {
+	mac, opener, handler := setup(t, notes)
+	if w := send(handler, request("POST", "/api/v1/apps/notes/open", nil)); w.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	opener.jobs.Wait()
+	if got := mac.seen(); len(got) != 1 || got[0] != "open -b com.example.notes" {
+		t.Fatalf("ran %v", got)
+	}
+	var status Status
+	if err := json.Unmarshal(send(handler, request("GET", "/api/v1/apps/notes", nil)).Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.State != Running || status.Error != "" {
+		t.Fatalf("got %+v", status)
+	}
+}
+
+func TestSaysWhyAnAppDidNotOpen(t *testing.T) {
+	mac, opener, _ := setup(t, notes)
+	mac.openErr = errors.New("exit status 1")
+	opener.open(notes)
+	opener.jobs.Wait()
+	status := opener.status(context.Background(), notes)
+	if status.State != Stopped || status.Error != "Notes is not installed on this Mac" {
+		t.Fatalf("got %+v", status)
+	}
+}
+
+func TestRefusesCallers(t *testing.T) {
+	cases := map[string]struct {
+		method, path string
+		change       func(*http.Request)
+		code         int
+	}{
+		"no login":            {"GET", "/api/v1/apps", func(r *http.Request) { r.Header.Del(loginHeader) }, 403},
+		"another login":       {"GET", "/api/v1/apps", func(r *http.Request) { r.Header.Set(loginHeader, "eve@example.com") }, 403},
+		"page without login":  {"GET", "/", func(r *http.Request) { r.Header.Del(loginHeader) }, 403},
+		"another host name":   {"GET", "/api/v1/apps", func(r *http.Request) { r.Host = "evil.example" }, 403},
+		"no action header":    {"POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Del(actionHeader) }, 403},
+		"another website":     {"POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
+		"another port":        {"POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Set("Origin", "https://mac.example.ts.net:10000") }, 403},
+		"app not on the list": {"POST", "/api/v1/apps/com.apple.Terminal/open", nil, 404},
+		"opening with GET":    {"GET", "/api/v1/apps/notes/open", nil, 405},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			mac, opener, handler := setup(t, notes)
+			if w := send(handler, request(test.method, test.path, test.change)); w.Code != test.code {
+				t.Fatalf("status %d, want %d: %s", w.Code, test.code, w.Body)
+			}
+			opener.jobs.Wait()
+			if got := mac.seen(); len(got) != 0 {
+				t.Fatalf("ran %v", got)
+			}
+		})
+	}
+}
+
+func TestAcceptsItsOwnPage(t *testing.T) {
+	_, _, handler := setup(t, notes)
+	w := send(handler, request("POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Set("Origin", "https://mac.example.ts.net:8445") }))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status %d", w.Code)
+	}
+}
+
+func TestIdentityNeedsNoLogin(t *testing.T) {
+	_, _, handler := setup(t)
+	w := send(handler, request("GET", "/api/v1/identity", func(r *http.Request) { r.Header.Del(loginHeader) }))
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"apiVersion":1,"app":"open-on-mac"}` {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+}
+
+// stackApp returns a stack whose server answers as the given app once up is called.
+func stackApp(t *testing.T, answersAs string) (app App, up func()) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	started := make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-started:
+			fmt.Fprintf(w, `{"app":%q,"apiVersion":1}`, answersAs)
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "OTHER=1\nWEB_PORT=\"%d\" # moved\n", port), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return App{ID: "files", Name: "Files", Stack: &Stack{
+		Dir: dir, Command: []string{"./up"}, EnvFile: ".env", IdentityApp: "files",
+		IdentityPort: Port{Key: "WEB_PORT", Default: 1}, PagePort: Port{Key: "PAGE_PORT", Default: 8080},
+	}}, sync.OnceFunc(func() { close(started) })
+}
+
+func TestStartsAStackOnceThenShowsItsPage(t *testing.T) {
+	app, up := stackApp(t, "files")
+	mac, opener, _ := setup(t, app)
+	release := make(chan struct{})
+	mac.script = func() (string, error) { <-release; up(); return "", nil }
+	opener.open(app)
+	opener.open(app)
+	opener.mu.Lock()
+	starting := opener.starting[app.ID]
+	opener.mu.Unlock()
+	if !starting {
+		t.Fatal("not starting")
+	}
+	close(release)
+	opener.jobs.Wait()
+	opener.open(app)
+	opener.jobs.Wait()
+	want := filepath.Base(app.Stack.Dir) + ": ./up,open http://localhost:8080,open http://localhost:8080"
+	if got := strings.Join(mac.seen(), ","); got != want {
+		t.Fatalf("ran %s, want %s", got, want)
+	}
+}
+
+func TestStackReportsTheScriptsError(t *testing.T) {
+	app, _ := stackApp(t, "files")
+	mac, opener, _ := setup(t, app)
+	mac.script = func() (string, error) { return "checking\n.env does not exist\n", errors.New("exit status 1") }
+	opener.open(app)
+	opener.jobs.Wait()
+	if got := opener.status(context.Background(), app).Error; got != "Files did not start: .env does not exist" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAnotherAppOnTheStacksPortIsNotTheStack(t *testing.T) {
+	app, up := stackApp(t, "something-else")
+	up()
+	_, opener, _ := setup(t, app)
+	if state := opener.status(context.Background(), app).State; state != Stopped {
+		t.Fatalf("got %s", state)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	if err := defaultConfig(login).validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]string{
+		"unknown field": `{"port":1,"httpsPort":2,"allowedLogins":["a"],"apps":[],"shell":true}`,
+		"no logins":     `{"port":1,"httpsPort":2,"allowedLogins":[],"apps":[]}`,
+		"both kinds":    `{"port":1,"httpsPort":2,"allowedLogins":["a"],"apps":[{"id":"a","name":"A"}]}`,
+		"bundle flag":   `{"port":1,"httpsPort":2,"allowedLogins":["a"],"apps":[{"id":"a","name":"A","bundleId":"-a"}]}`,
+		"twice":         `{"port":1,"httpsPort":2,"allowedLogins":["a"],"apps":[{"id":"a","name":"A","bundleId":"a.b"},{"id":"a","name":"A","bundleId":"a.c"}]}`,
+	}
+	for name, text := range bad {
+		file := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(file); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestReadsTailscale(t *testing.T) {
+	self, err := readTailnet([]byte(`{"Self":{"DNSName":"mac.example.ts.net.","UserID":7},"User":{"7":{"LoginName":"ada@example.com"}}}`))
+	if err != nil || self.name != "mac.example.ts.net" || self.login != login {
+		t.Fatalf("got %+v %v", self, err)
+	}
+	served := []byte(`{"TCP":{"443":{"HTTPS":true},"22":{"TCPForward":"127.0.0.1:22"}},"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}}}}`)
+	for port, want := range map[int]string{443: "http://127.0.0.1:9", 22: "another service", 8445: ""} {
+		if got, err := mountTarget(served, port); err != nil || got != want {
+			t.Errorf("port %d: %q %v", port, got, err)
+		}
+	}
+}
