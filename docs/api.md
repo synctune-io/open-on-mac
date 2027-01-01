@@ -1,6 +1,6 @@
 # API
 
-The helper listens on `127.0.0.1:21010`. Tailscale Serve publishes it at `https://<mac>.<tailnet>.ts.net:8445`.
+The helper listens on `127.0.0.1:21030`. Tailscale Serve publishes it at `https://<mac>.<tailnet>.ts.net:8445`.
 
 | Request | Answer |
 | --- | --- |

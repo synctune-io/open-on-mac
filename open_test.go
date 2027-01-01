@@ -317,12 +317,29 @@ func TestChecksPassOn(t *testing.T) {
 		"complete":   {&PassOn{UserAgent: "; wv)", Port: 47831}, true},
 		"everything": {&PassOn{Port: 47831}, false},
 		"no port":    {&PassOn{UserAgent: "; wv)"}, false},
-		"itself":     {&PassOn{UserAgent: "; wv)", Port: 21010}, false},
+		"itself":     {&PassOn{UserAgent: "; wv)", Port: 21030}, false},
 	} {
 		config := defaultConfig(login)
 		config.PassOn = test.rule
 		if err := config.validate(); (err == nil) != test.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestChecksTheLocalPort(t *testing.T) {
+	portOf := func(server *httptest.Server) int { return server.Listener.Addr().(*net.TCPAddr).Port }
+	_, _, handler := setup(t, notes)
+	launcher, other := httptest.NewServer(handler), httptest.NewServer(http.NotFoundHandler())
+	defer launcher.Close()
+	if err := checkPort(portOf(launcher)); err != nil {
+		t.Errorf("refused the running launcher: %v", err)
+	}
+	if err := checkPort(portOf(other)); err == nil {
+		t.Error("accepted another program's port")
+	}
+	other.Close()
+	if err := checkPort(portOf(other)); err != nil {
+		t.Errorf("refused a free port: %v", err)
 	}
 }

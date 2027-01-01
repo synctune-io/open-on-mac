@@ -59,7 +59,7 @@ var (
 // defaultConfig lists apps whose phone clients have an Open on Mac button.
 func defaultConfig(login string) Config {
 	return Config{
-		Port:          21010,
+		Port:          21030,
 		HTTPSPort:     8445,
 		AllowedLogins: []string{login},
 		Apps: []App{

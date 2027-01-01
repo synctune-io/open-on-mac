@@ -62,15 +62,23 @@ A port saved under `key` in `envFile` wins over the default. `pagePort` is the p
 
 `httpsPort` can be changed too, but the phone apps look for the helper on 8445.
 
+`port` is the local port, 21030 unless you change it. Installs from before that default keep 21010, which
+[stainless-searxng](https://github.com/stainless-browser/stainless-searxng) also uses. To move, set `port`, then run
+this before `install`:
+
+```bash
+tailscale serve --bg --https=8445 http://127.0.0.1:21030
+```
+
 ## Use the address without a port
 
 To also open the page at `https://<mac>.<tailnet>.ts.net`, leave `httpsPort` alone and run this once:
 
 ```bash
-tailscale serve --bg --https=443 http://127.0.0.1:21010
+tailscale serve --bg --https=443 http://127.0.0.1:21030
 ```
 
-Check `tailscale serve status` first: the command replaces what is there. `uninstall` does not undo it;
+Use the `port` from your settings. Check `tailscale serve status` first: the command replaces what is there. `uninstall` does not undo it;
 `tailscale serve --https=443 off` does.
 
 **If Moguri was there**, its Android app saved that address. Keep it working without pairing again:
