@@ -1,6 +1,6 @@
 # API
 
-The helper listens on `127.0.0.1:21010`. Tailscale Serve publishes it at `https://<mac>.<tailnet>.ts.net:8445`.
+The helper listens on `127.0.0.1:21030`. Tailscale Serve publishes it at `https://<mac>.<tailnet>.ts.net:8445`.
 
 | Request | Answer |
 | --- | --- |
@@ -25,6 +25,12 @@ for it.
 Check the identity first, with redirects off and a short timeout. No answer, a 502 or another `app` means there is no
 helper: hide the button. After opening, ask for the status until it is `running` or has an `error`, then reconnect to
 the app itself.
+
+## Passing pages on
+
+With `passOn` in the settings, `GET` and `HEAD` requests whose user agent contains `passOn.userAgent` go to
+`http://127.0.0.1:<passOn.port>`, except those under `/api/`. The other app gets the same host and Tailscale login, and
+decides itself whether to answer. When it is not running, the answer is a 502 with `app_not_running`.
 
 ## Security
 

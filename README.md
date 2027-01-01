@@ -62,6 +62,45 @@ A port saved under `key` in `envFile` wins over the default. `pagePort` is the p
 
 `httpsPort` can be changed too, but the phone apps look for the helper on 8445.
 
+`port` is the local port, 21030 unless you change it. Installs from before that default keep 21010, which
+[stainless-searxng](https://github.com/stainless-browser/stainless-searxng) also uses. To move, set `port`, then run
+this before `install`:
+
+```bash
+tailscale serve --bg --https=8445 http://127.0.0.1:21030
+```
+
+## Use the address without a port
+
+To also open the page at `https://<mac>.<tailnet>.ts.net`, leave `httpsPort` alone and run this once:
+
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:21030
+```
+
+Use the `port` from your settings. Check `tailscale serve status` first: the command replaces what is there. `uninstall` does not undo it;
+`tailscale serve --https=443 off` does.
+
+**If Moguri was there**, its Android app saved that address. Keep it working without pairing again:
+
+1. Add this to `config.json`, with Moguri's local port, and run `install` again. Android apps that show a web page have
+   `; wv)` in their user agent, and browsers do not.
+
+   ```json
+   "passOn": { "userAgent": "; wv)", "port": 47831 }
+   ```
+
+2. Run the command above, then these two. The first keeps Moguri's API at the old address. The second gives Moguri its
+   own address for browsers, `https://<mac>.<tailnet>.ts.net:47831`.
+
+   ```bash
+   tailscale serve --bg --https=443 --set-path=/phone http://127.0.0.1:47831/phone
+   tailscale serve --bg --https=47831 http://127.0.0.1:47831
+   ```
+
+A browser, or Moguri added to the Home screen from one, has to pair again at the new address. Do not run the `tailscale serve`
+command in Moguri's settings after this: it gives the address back to Moguri.
+
 ## When it does not work
 
 - **Your Mac does not answer:** it is asleep or shut down, or Tailscale is off. After a restart, sign in on the Mac first.

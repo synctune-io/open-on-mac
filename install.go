@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,6 +92,27 @@ func mountTarget(status []byte, httpsPort int) (string, error) {
 	return "another service", nil
 }
 
+// checkPort refuses a local port that another program answers on. Two programs can
+// listen on one port without an error, and the wrong one would then be published.
+func checkPort(port int) error {
+	address := fmt.Sprintf("127.0.0.1:%d", port)
+	connection, err := net.DialTimeout("tcp4", address, time.Second)
+	if err != nil {
+		return nil
+	}
+	_ = connection.Close()
+	client := http.Client{Timeout: 5 * time.Second}
+	response, err := client.Get("http://" + address + "/api/v1/identity")
+	if err == nil {
+		defer response.Body.Close()
+		var identity struct{ App string }
+		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&identity) == nil && identity.App == appSlug {
+			return nil
+		}
+	}
+	return fmt.Errorf("another program uses port %d on this Mac; set another port in the settings", port)
+}
+
 func tailscale(args ...string) (string, error) {
 	path, err := exec.LookPath("tailscale")
 	if err != nil {
@@ -154,6 +177,9 @@ func install(out io.Writer) error {
 	config, err := loadConfig(p.config)
 	if err != nil {
 		return err
+	}
+	if err := checkPort(config.Port); err != nil {
+		return fmt.Errorf("%w: %s", err, p.config)
 	}
 	target := fmt.Sprintf("http://127.0.0.1:%d", config.Port)
 	served, err := tailscale("serve", "status", "--json")

@@ -36,11 +36,19 @@ type App struct {
 	Stack    *Stack `json:"stack,omitempty"`
 }
 
+// PassOn sends page loads to an app that had this address before the launcher,
+// for its phone app that saved the address.
+type PassOn struct {
+	UserAgent string `json:"userAgent"`
+	Port      int    `json:"port"`
+}
+
 type Config struct {
 	Port          int      `json:"port"`
 	HTTPSPort     int      `json:"httpsPort"`
 	AllowedLogins []string `json:"allowedLogins"`
 	Apps          []App    `json:"apps"`
+	PassOn        *PassOn  `json:"passOn,omitempty"`
 }
 
 var (
@@ -51,7 +59,7 @@ var (
 // defaultConfig lists apps whose phone clients have an Open on Mac button.
 func defaultConfig(login string) Config {
 	return Config{
-		Port:          21010,
+		Port:          21030,
 		HTTPSPort:     8445,
 		AllowedLogins: []string{login},
 		Apps: []App{
@@ -91,6 +99,14 @@ func (c Config) validate() error {
 	for _, login := range c.AllowedLogins {
 		if strings.TrimSpace(login) == "" {
 			return errors.New("allowedLogins has an empty login")
+		}
+	}
+	if c.PassOn != nil {
+		if strings.TrimSpace(c.PassOn.UserAgent) == "" {
+			return errors.New("passOn.userAgent is missing")
+		}
+		if !validPort(c.PassOn.Port) || c.PassOn.Port == c.Port {
+			return errors.New("passOn.port must be another app's port between 1 and 65535")
 		}
 	}
 	seen := map[string]bool{}

@@ -7,8 +7,10 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -64,7 +66,37 @@ func newHandler(config Config, opener *Opener) http.Handler {
 	// Browsers fetch the manifest without credentials, and it holds nothing private.
 	root.HandleFunc("GET /manifest.webmanifest", asset("application/manifest+json", manifest))
 	root.Handle("/", requireLogin(config.AllowedLogins, private))
-	return secure(root)
+	return passOn(config.PassOn, secure(root))
+}
+
+// passOn leaves the launcher's own API alone, and the other app checks the caller itself.
+func passOn(rule *PassOn, next http.Handler) http.Handler {
+	if rule == nil {
+		return next
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.URL.Scheme = "http"
+			r.Out.URL.Host = net.JoinHostPort("127.0.0.1", strconv.Itoa(rule.Port))
+			for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+				if values := r.In.Header.Values(name); len(values) > 0 {
+					r.Out.Header[name] = values
+				}
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.Warn("could not pass on a page", "path", r.URL.Path, "error", err)
+			fail(w, http.StatusBadGateway, "app_not_running", "The app at this address is not running on the Mac.")
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if read && trustedHost(r.Host) && !strings.HasPrefix(r.URL.Path, "/api/") && strings.Contains(r.UserAgent(), rule.UserAgent) {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func secure(next http.Handler) http.Handler {
