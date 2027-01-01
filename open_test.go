@@ -267,3 +267,62 @@ func TestReadsTailscale(t *testing.T) {
 		}
 	}
 }
+
+func TestPassesPagesOn(t *testing.T) {
+	const webView = "Mozilla/5.0 (Linux; Android 16; Phone; wv) AppleWebKit/537.36"
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		fmt.Fprintf(w, "other app %s %s %s %s", r.URL.Path, r.Host, r.Header.Get(loginHeader), r.Header.Get("X-Forwarded-For"))
+	}))
+	defer other.Close()
+	opener := newOpener(context.Background(), nil, nil)
+	config := Config{AllowedLogins: []string{login}, PassOn: &PassOn{UserAgent: "; wv)", Port: other.Listener.Addr().(*net.TCPAddr).Port}}
+	handler := newHandler(config, opener)
+	from := func(agent string) func(*http.Request) {
+		return func(r *http.Request) {
+			r.Header.Set("User-Agent", agent)
+			r.Header.Set("X-Forwarded-For", "100.64.0.9")
+		}
+	}
+
+	w := send(handler, request("GET", "/assets/app.js", from(webView)))
+	if want := "other app /assets/app.js mac.example.ts.net:8445 " + login + " 100.64.0.9"; w.Body.String() != want {
+		t.Fatalf("got %q, want %q", w.Body, want)
+	}
+	if got := w.Header().Values("Content-Security-Policy"); len(got) != 1 || got[0] != "default-src 'self'" {
+		t.Fatalf("the other app's policy became %q", got)
+	}
+	for name, r := range map[string]*http.Request{
+		"browser":      request("GET", "/", from("Mozilla/5.0 (Linux; Android 16) Chrome/150.0")),
+		"launcher API": request("GET", "/api/v1/identity", from(webView)),
+		"opening":      request("POST", "/api/v1/apps/notes/open", from(webView)),
+		"another host": request("GET", "/", func(r *http.Request) { from(webView)(r); r.Host = "evil.example" }),
+	} {
+		if w := send(handler, r); strings.Contains(w.Body.String(), "other app") {
+			t.Errorf("%s was passed on", name)
+		}
+	}
+	other.Close()
+	if w := send(handler, request("GET", "/", from(webView))); w.Code != http.StatusBadGateway {
+		t.Fatalf("a stopped app answered %d", w.Code)
+	}
+}
+
+func TestChecksPassOn(t *testing.T) {
+	for name, test := range map[string]struct {
+		rule *PassOn
+		ok   bool
+	}{
+		"none":       {nil, true},
+		"complete":   {&PassOn{UserAgent: "; wv)", Port: 47831}, true},
+		"everything": {&PassOn{Port: 47831}, false},
+		"no port":    {&PassOn{UserAgent: "; wv)"}, false},
+		"itself":     {&PassOn{UserAgent: "; wv)", Port: 21010}, false},
+	} {
+		config := defaultConfig(login)
+		config.PassOn = test.rule
+		if err := config.validate(); (err == nil) != test.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

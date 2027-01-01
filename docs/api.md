@@ -26,6 +26,12 @@ Check the identity first, with redirects off and a short timeout. No answer, a 5
 helper: hide the button. After opening, ask for the status until it is `running` or has an `error`, then reconnect to
 the app itself.
 
+## Passing pages on
+
+With `passOn` in the settings, `GET` and `HEAD` requests whose user agent contains `passOn.userAgent` go to
+`http://127.0.0.1:<passOn.port>`, except those under `/api/`. The other app gets the same host and Tailscale login, and
+decides itself whether to answer. When it is not running, the answer is a 502 with `app_not_running`.
+
 ## Security
 
 - A phone can only name an app from the list in the settings. No request carries a command, path or address.
