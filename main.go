@@ -1,4 +1,4 @@
-// Command tailnet-launcher lets your phone open chosen apps on this Mac over Tailscale.
+// Command tailnet-launcher lets your phone open and close chosen apps on this Mac over Tailscale.
 package main
 
 import (

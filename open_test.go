@@ -25,6 +25,7 @@ type fakeMac struct {
 	running map[string]bool
 	script  func() (string, error)
 	openErr error
+	stays   bool // the app does not quit when asked
 }
 
 func (m *fakeMac) run(_ context.Context, dir, name string, args ...string) (string, error) {
@@ -43,6 +44,13 @@ func (m *fakeMac) run(_ context.Context, dir, name string, args ...string) (stri
 			return "LSCopyApplicationURLsForBundleIdentifier() failed", m.openErr
 		}
 		m.running[last[0]] = true
+		return "", nil
+	}
+	if name == "/usr/bin/osascript" {
+		m.calls = append(m.calls, "quit "+last[0])
+		if !m.stays {
+			delete(m.running, last[0])
+		}
 		return "", nil
 	}
 	m.calls = append(m.calls, filepath.Base(dir)+": "+name)
@@ -113,6 +121,37 @@ func TestSaysWhyAnAppDidNotOpen(t *testing.T) {
 	}
 }
 
+func TestClosesAnApp(t *testing.T) {
+	mac, opener, handler := setup(t, notes)
+	mac.running[notes.BundleID] = true
+	if w := send(handler, request("POST", "/api/v1/apps/notes/close", nil)); w.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	opener.jobs.Wait()
+	if got := mac.seen(); len(got) != 1 || got[0] != "quit com.example.notes" {
+		t.Fatalf("ran %v", got)
+	}
+	if status := opener.status(context.Background(), notes); status.State != Stopped || status.Error != "" || !status.CanClose {
+		t.Fatalf("got %+v", status)
+	}
+}
+
+func TestSaysWhenAnAppStaysOpen(t *testing.T) {
+	mac, opener, _ := setup(t, notes)
+	opener.quit = 5 * time.Millisecond
+	mac.running[notes.BundleID], mac.stays = true, true
+	opener.close(notes)
+	opener.jobs.Wait()
+	status := opener.status(context.Background(), notes)
+	if status.State != Running || !strings.HasPrefix(status.Error, "Notes is still open") {
+		t.Fatalf("got %+v", status)
+	}
+	delete(mac.running, notes.BundleID)
+	if status := opener.status(context.Background(), notes); status.Error != "" {
+		t.Fatalf("closed later, but still says %q", status.Error)
+	}
+}
+
 func TestRefusesCallers(t *testing.T) {
 	cases := map[string]struct {
 		method, path string
@@ -127,6 +166,9 @@ func TestRefusesCallers(t *testing.T) {
 		"another website":     {"POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
 		"another port":        {"POST", "/api/v1/apps/notes/open", func(r *http.Request) { r.Header.Set("Origin", "https://mac.example.ts.net:10000") }, 403},
 		"app not on the list": {"POST", "/api/v1/apps/com.apple.Terminal/open", nil, 404},
+		"closing unasked":     {"POST", "/api/v1/apps/notes/close", func(r *http.Request) { r.Header.Del(actionHeader) }, 403},
+		"closing unlisted":    {"POST", "/api/v1/apps/com.apple.Terminal/close", nil, 404},
+		"closing with GET":    {"GET", "/api/v1/apps/notes/close", nil, 405},
 		"opening with GET":    {"GET", "/api/v1/apps/notes/open", nil, 405},
 	}
 	for name, test := range cases {
@@ -198,7 +240,7 @@ func TestStartsAStackOnceThenShowsItsPage(t *testing.T) {
 	opener.open(app)
 	opener.open(app)
 	opener.mu.Lock()
-	starting := opener.starting[app.ID]
+	starting := opener.busy[app.ID] == Starting
 	opener.mu.Unlock()
 	if !starting {
 		t.Fatal("not starting")
@@ -209,6 +251,33 @@ func TestStartsAStackOnceThenShowsItsPage(t *testing.T) {
 	opener.jobs.Wait()
 	want := filepath.Base(app.Stack.Dir) + ": ./up,open http://localhost:8080,open http://localhost:8080"
 	if got := strings.Join(mac.seen(), ","); got != want {
+		t.Fatalf("ran %s, want %s", got, want)
+	}
+}
+
+func TestStopsAStack(t *testing.T) {
+	app, up := stackApp(t, "files")
+	up()
+	mac, opener, handler := setup(t, app)
+	w := send(handler, request("POST", "/api/v1/apps/files/close", nil))
+	if w.Code != http.StatusConflict || len(mac.seen()) != 0 {
+		t.Fatalf("without a stop command: %d, ran %v", w.Code, mac.seen())
+	}
+	app.Stack.StopCommand = []string{"./down"}
+	opener.quit = 5 * time.Millisecond
+	mac.script = func() (string, error) { return "", nil }
+	opener.close(app)
+	opener.jobs.Wait()
+	if got := opener.status(context.Background(), app).Error; got != "Files was stopped, but still answers" {
+		t.Fatalf("got %q", got)
+	}
+	mac.script = func() (string, error) { app.Stack.IdentityApp = "gone"; return "", nil }
+	opener.close(app)
+	opener.jobs.Wait()
+	if status := opener.status(context.Background(), app); status.State != Stopped || status.Error != "" {
+		t.Fatalf("got %+v", status)
+	}
+	if got, want := mac.seen()[1], filepath.Base(app.Stack.Dir)+": ./down"; got != want {
 		t.Fatalf("ran %s, want %s", got, want)
 	}
 }

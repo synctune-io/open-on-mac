@@ -44,20 +44,28 @@ func newHandler(config Config, opener *Opener) http.Handler {
 		}
 		fail(w, http.StatusNotFound, "unknown_app", "This app is not on the Mac's list.")
 	})
-	private.HandleFunc("POST /api/v1/apps/{id}/open", func(w http.ResponseWriter, r *http.Request) {
-		if !intentional(r) {
-			fail(w, http.StatusForbidden, "origin_denied", "This request did not come from the page or an app.")
-			return
+	act := func(action string, run func(App)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !intentional(r) {
+				fail(w, http.StatusForbidden, "origin_denied", "This request did not come from the page or an app.")
+				return
+			}
+			app, ok := opener.find(r.PathValue("id"))
+			if !ok {
+				fail(w, http.StatusNotFound, "unknown_app", "This app is not on the Mac's list.")
+				return
+			}
+			if action == "close" && !app.canClose() {
+				fail(w, http.StatusConflict, "cannot_close", "The settings on the Mac do not say how to stop "+app.Name+".")
+				return
+			}
+			slog.Info("asked to "+action, "app", app.ID, "device", r.Header.Get("X-Forwarded-For"))
+			run(app)
+			reply(w, http.StatusAccepted, opener.status(r.Context(), app))
 		}
-		app, ok := opener.find(r.PathValue("id"))
-		if !ok {
-			fail(w, http.StatusNotFound, "unknown_app", "This app is not on the Mac's list.")
-			return
-		}
-		slog.Info("asked to open", "app", app.ID, "device", r.Header.Get("X-Forwarded-For"))
-		opener.open(app)
-		reply(w, http.StatusAccepted, opener.status(r.Context(), app))
-	})
+	}
+	private.HandleFunc("POST /api/v1/apps/{id}/open", act("open", opener.open))
+	private.HandleFunc("POST /api/v1/apps/{id}/close", act("close", opener.close))
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
@@ -132,7 +140,7 @@ func requireLogin(allowed []string, next http.Handler) http.Handler {
 			slices.ContainsFunc(allowed, func(entry string) bool { return strings.EqualFold(entry, login) })
 		if !known {
 			slog.Warn("refused a caller", "path", r.URL.Path, "device", r.Header.Get("X-Forwarded-For"))
-			fail(w, http.StatusForbidden, "identity_not_allowed", "Your Tailscale login may not open apps on this Mac.")
+			fail(w, http.StatusForbidden, "identity_not_allowed", "Your Tailscale login may not use this Mac's apps.")
 			return
 		}
 		next.ServeHTTP(w, r)

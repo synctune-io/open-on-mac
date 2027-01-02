@@ -6,37 +6,53 @@
 <title>Tailnet Launcher</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
-<meta name="theme-color" content="#1f4d3f">
+<meta name="theme-color" content="#0d1210">
 <style>
-:root { color-scheme: light dark; --bg: #f4efe4; --ink: #1d2a25; --soft: #56655e; --line: #cfc7b6; --card: #fffdf7; --accent: #1f4d3f; --on: #fff; --bad: #a3261b; }
-@media (prefers-color-scheme: dark) { :root { --bg: #14201b; --ink: #f1ece0; --soft: #aebbb3; --line: #34463e; --card: #1c2b25; --accent: #f2b84b; --on: #1d2a25; --bad: #ffa599; } }
+:root { color-scheme: dark; --bg: #0d1210; --card: #151c19; --line: #26302b; --raised: #222c27; --ink: #f1ece0; --soft: #9fada5; --gold: #f2b84b; --live: #5fd39a; --bad: #ff9d90; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: max(28px, env(safe-area-inset-top)) 18px 32px; background: var(--bg); color: var(--ink); font: 17px/1.4 system-ui, sans-serif; }
-main { max-width: 520px; margin: auto; }
-h1 { margin: 0 0 20px; font-size: 1.7rem; }
-ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-li { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+body { margin: 0; min-height: 100dvh; padding: calc(env(safe-area-inset-top) + clamp(24px, 8vh, 72px)) 16px 32px; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+main { max-width: 480px; margin: auto; }
+h1 { display: flex; align-items: center; gap: 12px; margin: 0 4px 20px; font-size: 1.35rem; font-weight: 650; letter-spacing: -.015em; }
+h1 img { border-radius: 10px; }
+ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--card); overflow: hidden; }
+ul:empty { display: none; }
+li { display: grid; grid-template: "lamp name button" auto "lamp state button" auto / 24px 1fr auto; align-items: center; padding: 12px 12px 12px 16px; }
 li + li { border-top: 1px solid var(--line); }
-li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-strong { display: block; }
-small { font-size: .9rem; color: var(--soft); }
-.bad { color: var(--bad); }
-button { min-width: 84px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; }
-button:disabled { opacity: .55; }
-button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-#notice { min-height: 1.5em; margin: 16px 0 0; }
+li::before { content: ""; grid-area: lamp; width: 9px; height: 9px; border-radius: 50%; background: var(--lamp, transparent); box-shadow: inset 0 0 0 1.5px var(--lamp, #5b6a62); }
+li[data-state=running] { --lamp: var(--live); }
+li:is([data-state=starting], [data-state=closing]) { --lamp: var(--gold); }
+li:is([data-state=starting], [data-state=closing])::before { animation: pulse 1.2s ease-in-out infinite alternate; }
+li div { display: contents; }
+strong { grid-area: name; align-self: end; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+small { grid-area: state; align-self: start; min-width: 0; font-size: .85rem; color: var(--soft); overflow-wrap: anywhere; }
+li.bad { --lamp: var(--bad); grid-template-areas: "lamp name button" ". state state"; }
+.bad strong { align-self: center; }
+.bad small { padding: 4px 4px 2px 0; color: var(--bad); }
+button { grid-area: button; min-width: 72px; min-height: 44px; margin-left: 8px; padding: 0 14px; border: 0; border-radius: 12px; background: #f2b84b24; color: var(--gold); font: inherit; font-size: .95rem; font-weight: 600; cursor: pointer; transition: background .15s, transform .1s; }
+button.close { background: var(--raised); color: var(--ink); }
+button:active { transform: scale(.96); }
+button:disabled { opacity: .5; cursor: default; transform: none; }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (hover: hover) {
+  button:enabled:hover { background: #f2b84b3d; }
+  button.close:enabled:hover { background: #ff9d901f; color: var(--bad); }
+}
+#notice { min-height: 1.4em; margin: 16px 4px 0; font-size: .9rem; color: var(--soft); }
+@keyframes pulse { to { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 <main>
-<h1>Tailnet Launcher</h1>
+<h1><img src="/icon.svg" alt="" width="36" height="36">Tailnet Launcher</h1>
 <ul id="apps" aria-label="Apps"></ul>
 <p id="notice" role="status">Asking your Mac…</p>
 </main>
 <script>
 const list = document.getElementById("apps"), notice = document.getElementById("notice");
-const words = { stopped: "Not running", starting: "Starting…", running: "Running" };
+const words = { stopped: "Not running", starting: "Starting…", running: "Running", closing: "Closing…" };
 const rows = new Map();
+const busy = (app) => app.state === "starting" || app.state === "closing";
 let timer;
 
 async function ask(path, options) {
@@ -46,32 +62,41 @@ async function ask(path, options) {
   return body;
 }
 
-function row(app) {
+function row(id) {
   const item = document.createElement("li"), text = document.createElement("div");
   const name = document.createElement("strong"), state = document.createElement("small"), button = document.createElement("button");
-  name.textContent = app.name;
+  const parts = { item, name, state, button };
   button.type = "button";
-  button.addEventListener("click", () => open(app));
+  button.addEventListener("click", () => {
+    const { app, action } = parts;
+    if (action === "open" || confirm(`Close ${app.name} on your Mac?`)) act(app, action);
+  });
   text.append(name, state);
   item.append(text, button);
   list.append(item);
-  return { state, button };
+  rows.set(id, parts);
+  return parts;
 }
 
 function show(app) {
-  if (!rows.has(app.id)) rows.set(app.id, row(app));
-  const { state, button } = rows.get(app.id);
+  const parts = rows.get(app.id) ?? row(app.id), { item, name, state, button } = parts;
+  const up = app.state === "running" || app.state === "closing";
+  Object.assign(parts, { app, action: up ? "close" : "open" });
+  name.textContent = app.name;
   state.textContent = app.error || words[app.state];
-  state.className = app.error ? "bad" : "";
-  button.textContent = app.state === "running" ? "Show" : "Open";
+  item.dataset.state = app.state;
+  item.className = app.error ? "bad" : "";
+  button.textContent = up ? "Close" : "Open";
+  button.className = parts.action;
   button.setAttribute("aria-label", `${button.textContent} ${app.name}`);
-  button.disabled = app.state === "starting";
+  button.disabled = busy(app);
+  button.hidden = up && !app.canClose;
 }
 
-async function open(app) {
+async function act(app, action) {
   notice.textContent = "";
   try {
-    show(await ask(`/api/v1/apps/${app.id}/open`, { method: "POST", headers: { "X-Open-On-Mac": "1" } }));
+    show(await ask(`/api/v1/apps/${app.id}/${action}`, { method: "POST", headers: { "X-Open-On-Mac": "1" } }));
     refresh();
   } catch (error) { notice.textContent = reason(error); }
 }
@@ -86,7 +111,7 @@ async function refresh() {
     const { apps } = await ask("/api/v1/apps");
     apps.forEach(show);
     notice.textContent = "";
-    if (apps.some((app) => app.state === "starting")) wait = 1500;
+    if (apps.some(busy)) wait = 1500;
   } catch (error) { notice.textContent = reason(error); }
   clearTimeout(timer);
   if (!document.hidden) timer = setTimeout(refresh, wait);
