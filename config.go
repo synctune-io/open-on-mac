@@ -19,16 +19,18 @@ type Port struct {
 }
 
 // Stack is an app without a bundle: a script starts it and a web page shows it.
+// Without a StopCommand, a phone cannot close it.
 type Stack struct {
 	Dir          string   `json:"dir"`
 	Command      []string `json:"command"`
+	StopCommand  []string `json:"stopCommand,omitempty"`
 	EnvFile      string   `json:"envFile"`
 	IdentityPort Port     `json:"identityPort"`
 	IdentityApp  string   `json:"identityApp"`
 	PagePort     Port     `json:"pagePort"`
 }
 
-// App is one thing a phone may open: either a bundle or a stack.
+// App is one thing a phone may open and close: either a bundle or a stack.
 type App struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -122,6 +124,8 @@ func (c Config) validate() error {
 	return nil
 }
 
+func (a App) canClose() bool { return a.Stack == nil || len(a.Stack.StopCommand) > 0 }
+
 func (a App) validate() error {
 	if !idPattern.MatchString(a.ID) {
 		return errors.New("id must be lowercase letters, digits and dashes")
@@ -143,6 +147,9 @@ func (a App) validate() error {
 	}
 	if len(a.Stack.Command) == 0 || a.Stack.Command[0] == "" {
 		return errors.New("stack.command is missing")
+	}
+	if len(a.Stack.StopCommand) > 0 && a.Stack.StopCommand[0] == "" {
+		return errors.New("stack.stopCommand has an empty program")
 	}
 	if a.Stack.IdentityApp == "" {
 		return errors.New("stack.identityApp is missing")

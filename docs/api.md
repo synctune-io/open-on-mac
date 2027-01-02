@@ -8,14 +8,20 @@ The helper listens on `127.0.0.1:21030`. Tailscale Serve publishes it at `https:
 | `GET /api/v1/apps` | `{ "apps": [status] }` |
 | `GET /api/v1/apps/{id}` | One status |
 | `POST /api/v1/apps/{id}/open` | `202` and the status. Needs the header `X-Open-On-Mac: 1` |
+| `POST /api/v1/apps/{id}/close` | `202` and the status. Needs the same header |
 
-A status is `{ "id", "name", "state", "error"? }`. `state` is `stopped`, `starting` or `running`; `error` says why the
-last opening failed. Opening an app that is running brings it to the front. Opening one that is starting changes nothing.
+A status is `{ "id", "name", "state", "canClose", "error"? }`. `state` is `stopped`, `starting`, `running` or `closing`;
+`error` says why the last opening or closing failed. Opening an app that is running brings it to the front. While an app
+is starting or closing, both requests change nothing.
+
+Closing asks a Mac app to quit, as its own menu does, and runs the `stopCommand` of a stack. Nothing is forced: an app
+that still runs after 20 seconds is `running` again, with an `error`. `canClose` is false for a stack without a
+`stopCommand`.
 
 IDs are the ones in the settings. The phone apps ask for `moguri`, `denote` and `fire-tools`; leave those as they are.
 
 Failures are `{ "error": { "code", "message" } }`: `identity_not_allowed`, `origin_denied` and `host_denied` (403),
-`unknown_app` (404).
+`unknown_app` (404), `cannot_close` (409).
 
 ## Clients
 
@@ -36,7 +42,7 @@ decides itself whether to answer. When it is not running, the answer is a 502 wi
 
 - A phone can only name an app from the list in the settings. No request carries a command, path or address.
 - Only the Tailscale logins in `allowedLogins` are accepted. Tailscale Serve sets that header and removes copies
-  sent by callers. Programs on the Mac could forge it, but they can open apps anyway.
-- Other websites cannot use it: opening needs a header they may not send, the `Origin` must match, and the host name
+  sent by callers. Programs on the Mac could forge it, but they can open and close apps anyway.
+- Other websites cannot use it: opening and closing need a header they may not send, the `Origin` must match, and the host name
   must be a Tailscale or local one.
 - It is never published with Tailscale Funnel.

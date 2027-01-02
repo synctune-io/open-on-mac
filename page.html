@@ -21,7 +21,8 @@ li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 strong { display: block; }
 small { font-size: .9rem; color: var(--soft); }
 .bad { color: var(--bad); }
-button { min-width: 84px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; }
+button { min-width: 72px; min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; }
+.close { border: 1px solid var(--line); background: none; color: var(--ink); }
 button:disabled { opacity: .55; }
 button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 #notice { min-height: 1.5em; margin: 16px 0 0; }
@@ -35,8 +36,9 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 </main>
 <script>
 const list = document.getElementById("apps"), notice = document.getElementById("notice");
-const words = { stopped: "Not running", starting: "Starting…", running: "Running" };
+const words = { stopped: "Not running", starting: "Starting…", running: "Running", closing: "Closing…" };
 const rows = new Map();
+const busy = (app) => app.state === "starting" || app.state === "closing";
 let timer;
 
 async function ask(path, options) {
@@ -48,30 +50,37 @@ async function ask(path, options) {
 
 function row(app) {
   const item = document.createElement("li"), text = document.createElement("div");
-  const name = document.createElement("strong"), state = document.createElement("small"), button = document.createElement("button");
+  const name = document.createElement("strong"), state = document.createElement("small");
+  const button = document.createElement("button"), close = document.createElement("button");
   name.textContent = app.name;
-  button.type = "button";
-  button.addEventListener("click", () => open(app));
+  button.type = close.type = "button";
+  button.addEventListener("click", () => act(app, "open"));
+  close.className = "close";
+  close.textContent = "Close";
+  close.setAttribute("aria-label", `Close ${app.name}`);
+  close.addEventListener("click", () => { if (confirm(`Close ${app.name} on your Mac?`)) act(app, "close"); });
   text.append(name, state);
-  item.append(text, button);
+  item.append(text, close, button);
   list.append(item);
-  return { state, button };
+  return { state, button, close };
 }
 
 function show(app) {
   if (!rows.has(app.id)) rows.set(app.id, row(app));
-  const { state, button } = rows.get(app.id);
+  const { state, button, close } = rows.get(app.id);
   state.textContent = app.error || words[app.state];
   state.className = app.error ? "bad" : "";
-  button.textContent = app.state === "running" ? "Show" : "Open";
+  const up = app.state === "running" || app.state === "closing";
+  button.textContent = up ? "Show" : "Open";
   button.setAttribute("aria-label", `${button.textContent} ${app.name}`);
-  button.disabled = app.state === "starting";
+  button.disabled = close.disabled = busy(app);
+  close.hidden = !app.canClose || !up;
 }
 
-async function open(app) {
+async function act(app, action) {
   notice.textContent = "";
   try {
-    show(await ask(`/api/v1/apps/${app.id}/open`, { method: "POST", headers: { "X-Open-On-Mac": "1" } }));
+    show(await ask(`/api/v1/apps/${app.id}/${action}`, { method: "POST", headers: { "X-Open-On-Mac": "1" } }));
     refresh();
   } catch (error) { notice.textContent = reason(error); }
 }
@@ -86,7 +95,7 @@ async function refresh() {
     const { apps } = await ask("/api/v1/apps");
     apps.forEach(show);
     notice.textContent = "";
-    if (apps.some((app) => app.state === "starting")) wait = 1500;
+    if (apps.some(busy)) wait = 1500;
   } catch (error) { notice.textContent = reason(error); }
   clearTimeout(timer);
   if (!document.hidden) timer = setTimeout(refresh, wait);

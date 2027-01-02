@@ -1,13 +1,13 @@
 # Tailnet Launcher
 
-Opens chosen apps on your Mac from your phone, over your own [Tailscale](https://tailscale.com) network. It also
+Opens and closes chosen apps on your Mac from your phone, over your own [Tailscale](https://tailscale.com) network. It also
 works when the app was fully quit, because this small helper is what stays running.
 
 Use the web page it serves, or the **Open on Mac** button in the phone apps of
 [Moguri](https://github.com/moguri-dev/moguri-android), [Denote](https://github.com/denote-io/denote-android) and
 [Fire Tools](https://github.com/fire-tools-inc/fire-tools-mobile). The button appears by itself when the helper runs.
 
-- A phone can only pick from your list. It cannot run commands or quit apps.
+- A phone can only open and close what is on your list. It cannot run commands.
 - Only the Tailscale logins you allow can use it. Nothing is reachable from the internet.
 - One binary, no dependencies, no account and no telemetry.
 
@@ -49,6 +49,7 @@ Edit `~/Library/Application Support/tailnet-launcher/config.json`, then run `ins
   "stack": {
     "dir": "/Users/ada/my-stack",
     "command": ["docker", "compose", "up", "-d", "--wait"],
+    "stopCommand": ["docker", "compose", "stop"],
     "envFile": ".env",
     "identityPort": { "key": "WEB_PORT", "default": 8080 },
     "identityApp": "my-stack",
@@ -59,6 +60,8 @@ Edit `~/Library/Application Support/tailnet-launcher/config.json`, then run `ins
 
 It counts as running when `http://127.0.0.1:<identityPort>/api/v1/identity` answers with `{ "app": "my-stack" }`.
 A port saved under `key` in `envFile` wins over the default. `pagePort` is the page to show on the Mac.
+
+Without `stopCommand`, the page has no **Close** button for the stack. Mac apps always have one.
 
 `httpsPort` can be changed too, but the phone apps look for the helper on 8445.
 
@@ -106,6 +109,7 @@ command in Moguri's settings after this: it gives the address back to Moguri.
 - **Your Mac does not answer:** it is asleep or shut down, or Tailscale is off. After a restart, sign in on the Mac first.
 - **The app opened but you see nothing:** the Mac is locked, and the app is behind the lock screen.
 - **A stack did not start:** the page shows the last line of its command. Docker must be running if it needs it.
+- **An app did not close:** it is asked to quit, never forced, so it may be waiting for an answer about unsaved work.
 - The log is `~/Library/Logs/tailnet-launcher.log`.
 
 ## More
