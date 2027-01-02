@@ -3,7 +3,7 @@
   "short_name": "Tailnet Launcher",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1f4d3f",
-  "theme_color": "#1f4d3f",
+  "background_color": "#0d1210",
+  "theme_color": "#0d1210",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
 }
